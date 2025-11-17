@@ -13,7 +13,55 @@ A CLI-based IPAM tool for managing IPv4 address allocation across multiple VPCs 
 
 ## Installation
 
+### Option 1: Download Pre-built Binary
+
+Download the latest release for your platform:
+
 ```bash
+# Linux AMD64
+wget https://github.com/maclarensg/ipam/releases/latest/download/ipam-linux-amd64.tar.gz
+tar xzf ipam-linux-amd64.tar.gz
+chmod +x ipam-linux-amd64
+sudo mv ipam-linux-amd64 /usr/local/bin/ipam
+
+# Linux ARM64
+wget https://github.com/maclarensg/ipam/releases/latest/download/ipam-linux-arm64.tar.gz
+tar xzf ipam-linux-arm64.tar.gz
+chmod +x ipam-linux-arm64
+sudo mv ipam-linux-arm64 /usr/local/bin/ipam
+
+# macOS AMD64
+wget https://github.com/maclarensg/ipam/releases/latest/download/ipam-darwin-amd64.tar.gz
+tar xzf ipam-darwin-amd64.tar.gz
+chmod +x ipam-darwin-amd64
+sudo mv ipam-darwin-amd64 /usr/local/bin/ipam
+
+# macOS ARM64 (Apple Silicon)
+wget https://github.com/maclarensg/ipam/releases/latest/download/ipam-darwin-arm64.tar.gz
+tar xzf ipam-darwin-arm64.tar.gz
+chmod +x ipam-darwin-arm64
+sudo mv ipam-darwin-arm64 /usr/local/bin/ipam
+```
+
+### Option 2: Using Docker
+
+```bash
+# Pull the image
+docker pull maclarensg/ipam:latest
+
+# Run IPAM
+docker run --rm -v ipam-data:/data maclarensg/ipam:latest --help
+```
+
+See [DOCKER.md](DOCKER.md) for detailed Docker usage.
+
+### Option 3: Build from Source
+
+```bash
+# Clone the repository
+git clone https://github.com/maclarensg/ipam.git
+cd ipam
+
 # Build the binary
 go build -o ipam
 

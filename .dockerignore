@@ -1,0 +1,42 @@
+# Git
+.git/
+.gitignore
+
+# Binaries
+ipam
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test files
+*_test.go
+*.test
+
+# Coverage
+*.out
+coverage.out
+
+# Database files
+*.db
+*.db-shm
+*.db-wal
+.ipam/
+
+# Development
+.devbox/
+devbox.json
+devbox.lock
+.vscode/
+.idea/
+
+# Documentation (not needed in image)
+README.md
+TESTING.md
+
+# CI/CD
+.github/
+
+# OS
+.DS_Store
+Thumbs.db
