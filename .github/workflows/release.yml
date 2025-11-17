@@ -20,6 +20,7 @@ jobs:
           - goos: linux
             goarch: arm64
             platform: linux-arm64
+            cc: aarch64-linux-gnu-gcc
           - goos: darwin
             goarch: amd64
             platform: darwin-amd64
@@ -36,25 +37,33 @@ jobs:
         with:
           go-version: '1.21'
 
+      - name: Install cross-compilation tools
+        if: matrix.goos == 'linux' && matrix.goarch == 'arm64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
       - name: Build binary
+        if: matrix.goos == 'linux'
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 1
         run: |
+          # Set cross-compiler for ARM64
           if [ "${{ matrix.goarch }}" = "arm64" ]; then
-            if [ "${{ matrix.goos }}" = "linux" ]; then
-              sudo apt-get update
-              sudo apt-get install -y gcc-aarch64-linux-gnu
-              export CC=aarch64-linux-gnu-gcc
-            fi
+            export CC=aarch64-linux-gnu-gcc
           fi
 
-          # Build the binary
+          # Build with static linking
           go build -o ipam-${{ matrix.platform }} \
-            -ldflags "-s -w -X main.Version=${{ github.ref_name }}" \
+            -tags="sqlite_omit_load_extension" \
+            -ldflags "-s -w -X main.Version=${{ github.ref_name }} -extldflags '-static'" \
             .
 
+      - name: Create release package
+        if: matrix.goos == 'linux'
+        run: |
           # Create tarball
           tar czf ipam-${{ matrix.platform }}.tar.gz ipam-${{ matrix.platform }}
 
@@ -62,6 +71,7 @@ jobs:
           sha256sum ipam-${{ matrix.platform }}.tar.gz > ipam-${{ matrix.platform }}.tar.gz.sha256
 
       - name: Upload Release Assets
+        if: matrix.goos == 'linux'
         uses: softprops/action-gh-release@v1
         with:
           files: |
