@@ -1,5 +1,5 @@
 # Binaries
-ipam
+/ipam
 *.exe
 *.dll
 *.so
