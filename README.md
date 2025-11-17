@@ -29,19 +29,9 @@ wget https://github.com/maclarensg/ipam/releases/latest/download/ipam-linux-arm6
 tar xzf ipam-linux-arm64.tar.gz
 chmod +x ipam-linux-arm64
 sudo mv ipam-linux-arm64 /usr/local/bin/ipam
-
-# macOS AMD64
-wget https://github.com/maclarensg/ipam/releases/latest/download/ipam-darwin-amd64.tar.gz
-tar xzf ipam-darwin-amd64.tar.gz
-chmod +x ipam-darwin-amd64
-sudo mv ipam-darwin-amd64 /usr/local/bin/ipam
-
-# macOS ARM64 (Apple Silicon)
-wget https://github.com/maclarensg/ipam/releases/latest/download/ipam-darwin-arm64.tar.gz
-tar xzf ipam-darwin-arm64.tar.gz
-chmod +x ipam-darwin-arm64
-sudo mv ipam-darwin-arm64 /usr/local/bin/ipam
 ```
+
+**Note:** Pre-built binaries are currently available for Linux only. macOS users should use Docker or build from source (see Option 3 below).
 
 ### Option 2: Using Docker
 

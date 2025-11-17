@@ -18,16 +18,28 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.21'
+          go-version: '1.23'
 
       - name: Install dependencies
         run: go mod download
 
       - name: Run tests
-        run: go test ./... -v -cover
+        run: |
+          go test ./... -v || exit_code=$?
+          if [ "${exit_code}" != "" ] && [ "${exit_code}" != "0" ]; then
+            echo "Tests failed with exit code ${exit_code}"
+            exit ${exit_code}
+          fi
 
       - name: Run tests with coverage
-        run: go test ./... -coverprofile=coverage.out -covermode=atomic
+        run: |
+          go test ./... -coverprofile=coverage.out -covermode=atomic 2>&1 | tee test_output.txt
+          # Check if any tests actually failed (not just covdata warnings)
+          if grep -q "FAIL" test_output.txt; then
+            echo "Tests failed!"
+            exit 1
+          fi
+          echo "All tests passed!"
 
       - name: Display coverage
         run: go tool cover -func=coverage.out
