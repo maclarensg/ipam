@@ -1,13 +1,15 @@
 # IPAM - Internet Protocol Address Management
 
-A CLI-based IPAM tool for managing IPv4 address allocation across multiple VPCs using a best-fit allocation algorithm with proper CIDR alignment.
+A CLI-based IPAM tool for managing IPv4 address allocation across multiple VPCs with IP pools using a best-fit allocation algorithm with proper CIDR alignment.
 
 ## Features
 
 - **VPC Management**: Create, list, show, and delete Virtual Private Clouds
-- **Best-Fit Allocation**: Automatically allocates subnets using the smallest available gap
+- **IP Pool Management**: Create multiple IP pools within each VPC with different CIDR blocks
+- **Pool-Based Allocation**: Allocate subnets from specific IP pools for better organization
+- **Best-Fit Allocation**: Automatically allocates subnets using the smallest available gap within pools
 - **CIDR Alignment**: Ensures all subnets are properly aligned to CIDR boundaries
-- **Utilization Tracking**: Monitor IP usage across VPCs and subnets
+- **Utilization Tracking**: Monitor IP usage across VPCs, pools, and subnets
 - **Smart Suggestions**: Get helpful suggestions when allocation fails
 - **SQLite Backend**: Persistent storage in a single database file
 
@@ -89,36 +91,63 @@ See [TESTING.md](TESTING.md) for detailed test documentation.
 
 #### Create a VPC
 ```bash
-./ipam vpc create 10.0.0.0/16 production
-# Output: ✓ VPC 'production' created: 10.0.0.0/16 (65,536 IPs)
+./ipam vpc create production
+# Output: ✓ VPC 'production' created
+#         ℹ  Use 'ipam pool create --vpc production --cidr <cidr> --name <pool-name>' to add IP pools
 ```
 
 #### List all VPCs
 ```bash
 ./ipam vpc list
+# Shows VPC name, pool count, total IPs, used IPs, and utilization
 ```
 
 #### Show VPC details
 ```bash
 ./ipam vpc show production
+# Shows aggregated stats from all pools and lists all pools in the VPC
 ```
 
 #### Delete a VPC
 ```bash
 ./ipam vpc delete production
-# Note: VPC can only be deleted if no subnets exist
+# Note: VPC can only be deleted if no pools exist
+```
+
+### Pool Commands
+
+#### Create an IP pool
+```bash
+./ipam pool create --vpc production --cidr 10.0.0.0/16 --name main-pool
+# Output: ✓ Pool 'main-pool' created: 10.0.0.0/16 (65,536 IPs) in VPC 'production'
+```
+
+#### List pools in a VPC
+```bash
+./ipam pool list --vpc production
+```
+
+#### Show pool details
+```bash
+./ipam pool show --vpc production --name main-pool
+```
+
+#### Delete a pool
+```bash
+./ipam pool delete --vpc production --name main-pool
+# Note: Pool can only be deleted if no subnets exist
 ```
 
 ### Subnet Commands
 
-#### Allocate a subnet
+#### Allocate a subnet from a pool
 ```bash
-./ipam subnet allocate --vpc production --prefix /27 --name web-tier
-# Output: ✓ Allocated 10.0.0.0/27 as 'web-tier'
+./ipam subnet allocate --vpc production --pool main-pool --prefix /27 --name web-tier
+# Output: ✓ Allocated 10.0.0.0/27 as 'web-tier' from pool 'main-pool'
 ```
 
 The allocation algorithm will:
-- Find all available gaps in the VPC
+- Find all available gaps in the specified pool
 - Select the smallest gap that can accommodate the requested prefix
 - Properly align the subnet to CIDR boundaries
 - Prevent overlapping allocations
@@ -126,6 +155,7 @@ The allocation algorithm will:
 #### List subnets in a VPC
 ```bash
 ./ipam subnet list --vpc production
+# Shows all subnets with their pool information
 ```
 
 #### Show subnet details
@@ -141,62 +171,79 @@ The allocation algorithm will:
 
 ### Report Commands
 
-#### Basic report
+#### VPC-wide report
 ```bash
 ./ipam report --vpc production
+# Shows aggregated stats and all pools/subnets
+```
+
+#### Pool-specific report
+```bash
+./ipam report --vpc production --pool main-pool
+# Shows detailed pool utilization and gaps
 ```
 
 #### Detailed report with gaps
 ```bash
-./ipam report --vpc production --detailed
+./ipam report --vpc production --pool main-pool --detailed
+# Shows available gaps for allocation planning
 ```
 
 #### Check if a specific prefix can be allocated
 ```bash
-./ipam report --vpc production --available /20
+./ipam report --vpc production --pool main-pool --available /20
+# Shows if prefix can fit and provides suggestions if not
 ```
-
-This will show how many allocations of that size are possible, or suggest alternatives if it can't fit.
 
 ## Example Workflow
 
 ```bash
 # 1. Create a VPC
-./ipam vpc create 10.0.0.0/16 production
+./ipam vpc create production
 
-# 2. Allocate some subnets
-./ipam subnet allocate --vpc production --prefix /27 --name web-tier
-./ipam subnet allocate --vpc production --prefix /27 --name app-tier
-./ipam subnet allocate --vpc production --prefix /24 --name db-tier
+# 2. Create IP pools with different CIDR blocks
+./ipam pool create --vpc production --cidr 10.0.0.0/16 --name main-pool
+./ipam pool create --vpc production --cidr 172.16.0.0/16 --name secondary-pool
 
-# 3. List allocated subnets
+# 3. List pools
+./ipam pool list --vpc production
+
+# 4. Allocate subnets from specific pools
+./ipam subnet allocate --vpc production --pool main-pool --prefix /27 --name web-tier
+./ipam subnet allocate --vpc production --pool main-pool --prefix /27 --name app-tier
+./ipam subnet allocate --vpc production --pool secondary-pool --prefix /24 --name db-tier
+
+# 5. List allocated subnets (shows pool information)
 ./ipam subnet list --vpc production
 
-# 4. Generate a report
-./ipam report --vpc production --detailed
+# 6. Generate VPC-wide report
+./ipam report --vpc production
 
-# 5. Check if you can allocate a /20
-./ipam report --vpc production --available /20
+# 7. Generate pool-specific report with gaps
+./ipam report --vpc production --pool main-pool --detailed
 
-# 6. Try to allocate something too large (will fail with suggestions)
-./ipam subnet allocate --vpc production --prefix /15 --name huge-tier
+# 8. Check if you can allocate a /20 from a specific pool
+./ipam report --vpc production --pool main-pool --available /20
 
-# 7. Delete a subnet
+# 9. Try to allocate something too large (will fail with suggestions)
+./ipam subnet allocate --vpc production --pool main-pool --prefix /15 --name huge-tier
+
+# 10. Delete a subnet
 ./ipam subnet delete --vpc production --name app-tier
 
-# 8. Allocate a new subnet (uses best-fit algorithm)
-./ipam subnet allocate --vpc production --prefix /25 --name new-tier
+# 11. Allocate a new subnet (uses best-fit algorithm within the pool)
+./ipam subnet allocate --vpc production --pool main-pool --prefix /25 --name new-tier
 ```
 
 ## Best-Fit Algorithm
 
-The allocation algorithm:
+The pool-based allocation algorithm:
 
-1. **Finds all available gaps** in the VPC by analyzing existing subnet allocations
+1. **Finds all available gaps** in the specified pool by analyzing existing subnet allocations
 2. **Calculates alignment** requirements based on the requested prefix length
 3. **Filters candidates** by finding gaps that can accommodate the aligned subnet
 4. **Selects the smallest gap** that fits the request (best-fit strategy)
-5. **Validates** that the allocation doesn't overlap with existing subnets
+5. **Validates** that the allocation doesn't overlap with existing subnets within the pool
 
 ### Alignment Example
 
@@ -221,9 +268,11 @@ The tool provides clear error messages:
 
 - **Invalid CIDR**: "invalid CIDR notation: 10.0.0/16 (expected format: x.x.x.x/y)"
 - **VPC not found**: "VPC 'production' not found"
+- **Pool not found**: "pool 'main-pool' not found in VPC 'production'"
 - **Duplicate names**: "subnet name 'web-tier' already exists in VPC 'production'"
-- **Insufficient space**: Shows suggestions for prefix sizes that CAN be allocated
-- **VPC deletion**: "cannot delete VPC 'production': 3 subnet(s) still exist"
+- **Insufficient space**: Shows suggestions for prefix sizes that CAN be allocated from the pool
+- **VPC deletion**: "cannot delete VPC 'production': 2 pool(s) still exist"
+- **Pool deletion**: "cannot delete pool 'main-pool': 5 subnet(s) still exist"
 
 ## Architecture
 
@@ -233,34 +282,47 @@ ipam/
 ├── cmd/
 │   ├── root.go               # Root command and database initialization
 │   ├── vpc.go                # VPC commands (create, list, show, delete)
+│   ├── pool.go               # Pool commands (create, list, show, delete)
 │   ├── subnet.go             # Subnet commands (allocate, list, show, delete)
-│   └── report.go             # Reporting commands
+│   └── report.go             # Reporting commands (VPC and pool reports)
 ├── internal/
 │   ├── db/
-│   │   └── database.go       # SQLite operations and CRUD
+│   │   └── database.go       # SQLite operations and CRUD (VPC, Pool, Subnet)
 │   ├── ipam/
 │   │   ├── calculator.go     # IP ↔ Int conversion, CIDR calculations
-│   │   ├── allocator.go      # Best-fit allocation algorithm
+│   │   ├── allocator.go      # Pool-based best-fit allocation algorithm
 │   │   └── validator.go      # Overlap detection and validation
 │   └── models/
-│       ├── vpc.go            # VPC data model
-│       └── subnet.go         # Subnet data model
+│       ├── vpc.go            # VPC data model (contains pools)
+│       ├── pool.go           # Pool data model (contains subnets)
+│       └── subnet.go         # Subnet data model (belongs to pool)
 └── README.md
+```
+
+### Database Schema
+
+```sql
+VPCs (1) → (N) Pools (1) → (N) Subnets
+├── vpcs: id, name, created_at
+├── pools: id, vpc_id, name, cidr, ip_start, ip_end, total_ips, created_at
+└── subnets: id, vpc_id, pool_id, name, cidr, ip_start, ip_end, prefix_length, size, created_at
 ```
 
 ## Testing
 
 The tool has been tested with:
 
-- ✓ VPC creation with various CIDR notations
-- ✓ Multiple subnet allocations with different prefix sizes
-- ✓ Best-fit algorithm selecting smallest available gaps
+- ✓ VPC creation and pool management
+- ✓ Multiple IP pools with different CIDR blocks per VPC
+- ✓ Pool-based subnet allocations with different prefix sizes
+- ✓ Best-fit algorithm selecting smallest available gaps within pools
 - ✓ CIDR alignment verification
-- ✓ Overlap prevention
-- ✓ Deletion constraints (VPC with subnets cannot be deleted)
+- ✓ Overlap prevention within pools
+- ✓ Deletion constraints (VPC with pools cannot be deleted, pools with subnets cannot be deleted)
+- ✓ Pool-specific and VPC-wide reporting
 - ✓ Error messages with helpful suggestions
 - ✓ Edge cases (invalid CIDR, duplicate names, not found errors)
-- ✓ Utilization calculations and reporting
+- ✓ Utilization calculations and aggregated reporting across pools
 
 ## Requirements
 

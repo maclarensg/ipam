@@ -16,19 +16,27 @@ docker run --rm maclarensg/ipam:latest --help
 
 # Create a VPC (with persistent data)
 docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
-  vpc create 10.0.0.0/16 production
+  vpc create production
+
+# Create an IP pool
+docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
+  pool create --vpc production --cidr 10.0.0.0/16 --name main-pool
 
 # List VPCs
 docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
   vpc list
 
-# Allocate a subnet
+# Allocate a subnet from a pool
 docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
-  subnet allocate --vpc production --prefix /27 --name web-tier
+  subnet allocate --vpc production --pool main-pool --prefix /27 --name web-tier
 
-# Generate report
+# Generate VPC report
 docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
-  report --vpc production --detailed
+  report --vpc production
+
+# Generate pool-specific report
+docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
+  report --vpc production --pool main-pool --detailed
 ```
 
 ## Using Docker Compose
@@ -54,11 +62,14 @@ volumes:
 Run commands:
 
 ```bash
+# Create VPC
+docker-compose run --rm ipam vpc create production
+
+# Create pool
+docker-compose run --rm ipam pool create --vpc production --cidr 10.0.0.0/16 --name main-pool
+
 # List VPCs
 docker-compose run --rm ipam vpc list
-
-# Create VPC
-docker-compose run --rm ipam vpc create 10.0.0.0/16 production
 ```
 
 ## Volume Management
@@ -129,24 +140,39 @@ docker volume create ipam-data
 
 # Create VPCs
 docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
-  vpc create 10.0.0.0/16 production
+  vpc create production
 
 docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
-  vpc create 172.16.0.0/16 staging
+  vpc create staging
 
-# Allocate subnets
+# Create pools for production VPC
 docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
-  subnet allocate --vpc production --prefix /24 --name web
-
-docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
-  subnet allocate --vpc production --prefix /24 --name app
+  pool create --vpc production --cidr 10.0.0.0/16 --name main-pool
 
 docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
-  subnet allocate --vpc production --prefix /24 --name db
+  pool create --vpc production --cidr 172.16.0.0/16 --name secondary-pool
 
-# View report
+# Create pool for staging VPC  
 docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
-  report --vpc production --detailed
+  pool create --vpc staging --cidr 192.168.0.0/16 --name staging-pool
+
+# Allocate subnets from specific pools
+docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
+  subnet allocate --vpc production --pool main-pool --prefix /24 --name web
+
+docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
+  subnet allocate --vpc production --pool main-pool --prefix /24 --name app
+
+docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
+  subnet allocate --vpc production --pool secondary-pool --prefix /24 --name db
+
+# View VPC report
+docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
+  report --vpc production
+
+# View pool-specific report
+docker run --rm -v ipam-data:/data maclarensg/ipam:latest \
+  report --vpc production --pool main-pool --detailed
 ```
 
 ### Shell alias for convenience
@@ -161,8 +187,10 @@ Then use like a native command:
 
 ```bash
 ipam vpc list
-ipam subnet allocate --vpc production --prefix /27 --name api
+ipam pool create --vpc production --cidr 10.0.0.0/16 --name main-pool
+ipam subnet allocate --vpc production --pool main-pool --prefix /27 --name api
 ipam report --vpc production
+ipam report --vpc production --pool main-pool
 ```
 
 ## Troubleshooting
