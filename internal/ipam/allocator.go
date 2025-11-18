@@ -86,8 +86,27 @@ func (a *Allocator) FindAvailableGaps(vpcStart, vpcEnd uint32, subnets []models.
 	return gaps
 }
 
-// AllocateSubnet allocates a subnet using best-fit algorithm
+// AllocateSubnet allocates a subnet using best-fit algorithm (DEPRECATED - use AllocateSubnetFromPool)
+// This method is kept for backward compatibility but should not be used with the new pool-based architecture
 func (a *Allocator) AllocateSubnet(vpc *models.VPC, prefixLength int, subnets []models.Subnet) (*AllocationResult, error) {
+	return nil, fmt.Errorf("AllocateSubnet is deprecated - use AllocateSubnetFromPool with a specific pool instead")
+}
+
+// generateAllocationError generates an error message with suggestions (DEPRECATED)
+func (a *Allocator) generateAllocationError(vpc *models.VPC, requestedPrefix int, requestedSize uint32, gaps []Gap, subnets []models.Subnet) (*AllocationResult, error) {
+	return &AllocationResult{
+		Success: false,
+		Error:   "generateAllocationError is deprecated - use pool-based allocation",
+	}, fmt.Errorf("generateAllocationError is deprecated - use pool-based allocation")
+}
+
+// CalculatePossibleAllocations calculates how many subnets of a given prefix can be allocated (DEPRECATED)
+func (a *Allocator) CalculatePossibleAllocations(vpc *models.VPC, prefixLength int, subnets []models.Subnet) (int, error) {
+	return 0, fmt.Errorf("CalculatePossibleAllocations is deprecated - use CalculatePossibleAllocationsInPool instead")
+}
+
+// AllocateSubnetFromPool allocates a subnet from a specific pool using best-fit algorithm
+func (a *Allocator) AllocateSubnetFromPool(pool *models.Pool, prefixLength int, subnets []models.Subnet) (*AllocationResult, error) {
 	// Validate prefix length
 	if prefixLength < 0 || prefixLength > 32 {
 		return nil, fmt.Errorf("prefix length must be between 0 and 32, got %d", prefixLength)
@@ -100,8 +119,8 @@ func (a *Allocator) AllocateSubnet(vpc *models.VPC, prefixLength int, subnets []
 	}
 	alignment := requiredSize
 
-	// Find all available gaps
-	gaps := a.FindAvailableGaps(vpc.IPStart, vpc.IPEnd, subnets)
+	// Find all available gaps in the pool
+	gaps := a.FindAvailableGaps(pool.IPStart, pool.IPEnd, subnets)
 
 	// Find candidates (gaps that can fit the requested subnet)
 	type Candidate struct {
@@ -125,7 +144,7 @@ func (a *Allocator) AllocateSubnet(vpc *models.VPC, prefixLength int, subnets []
 
 	// If no candidates found, return error with suggestions
 	if len(candidates) == 0 {
-		return a.generateAllocationError(vpc, prefixLength, requiredSize, gaps, subnets)
+		return a.generatePoolAllocationError(pool, prefixLength, requiredSize, gaps, subnets)
 	}
 
 	// Select the smallest gap (best-fit strategy)
@@ -149,20 +168,14 @@ func (a *Allocator) AllocateSubnet(vpc *models.VPC, prefixLength int, subnets []
 	}, nil
 }
 
-// generateAllocationError generates an error message with suggestions
-func (a *Allocator) generateAllocationError(vpc *models.VPC, requestedPrefix int, requestedSize uint32, gaps []Gap, subnets []models.Subnet) (*AllocationResult, error) {
+// generatePoolAllocationError generates an error message with suggestions for pool allocation
+func (a *Allocator) generatePoolAllocationError(pool *models.Pool, requestedPrefix int, requestedSize uint32, gaps []Gap, subnets []models.Subnet) (*AllocationResult, error) {
 	// Find the largest gap
 	var largestGap uint32 = 0
 	for _, gap := range gaps {
 		if gap.Size > largestGap {
 			largestGap = gap.Size
 		}
-	}
-
-	// Calculate total available IPs
-	var totalAvailable uint32 = 0
-	for _, gap := range gaps {
-		totalAvailable += gap.Size
 	}
 
 	// Generate suggestions for what CAN be allocated
@@ -200,7 +213,7 @@ func (a *Allocator) generateAllocationError(vpc *models.VPC, requestedPrefix int
 
 	// Build error message
 	var errMsg strings.Builder
-	errMsg.WriteString(fmt.Sprintf("Cannot allocate /%d in VPC '%s'\n\n", requestedPrefix, vpc.Name))
+	errMsg.WriteString(fmt.Sprintf("Cannot allocate /%d in pool '%s'\n\n", requestedPrefix, pool.Name))
 	errMsg.WriteString(fmt.Sprintf("Reason: Largest available contiguous block is %d IPs\n", largestGap))
 	errMsg.WriteString(fmt.Sprintf("        A /%d requires %d IPs\n\n", requestedPrefix, requestedSize))
 
@@ -219,15 +232,15 @@ func (a *Allocator) generateAllocationError(vpc *models.VPC, requestedPrefix int
 	}, fmt.Errorf("%s", errMsg.String())
 }
 
-// CalculatePossibleAllocations calculates how many subnets of a given prefix can be allocated
-func (a *Allocator) CalculatePossibleAllocations(vpc *models.VPC, prefixLength int, subnets []models.Subnet) (int, error) {
+// CalculatePossibleAllocationsInPool calculates how many subnets of a given prefix can be allocated in a pool
+func (a *Allocator) CalculatePossibleAllocationsInPool(pool *models.Pool, prefixLength int, subnets []models.Subnet) (int, error) {
 	size, err := CalculateSubnetSize(prefixLength)
 	if err != nil {
 		return 0, err
 	}
 	alignment := size
 
-	gaps := a.FindAvailableGaps(vpc.IPStart, vpc.IPEnd, subnets)
+	gaps := a.FindAvailableGaps(pool.IPStart, pool.IPEnd, subnets)
 
 	count := 0
 	for _, gap := range gaps {

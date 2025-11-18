@@ -4,10 +4,11 @@ import (
 	"time"
 )
 
-// Subnet represents an allocated subnet within a VPC
+// Subnet represents an allocated subnet within a specific pool
 type Subnet struct {
 	ID           int64     `json:"id"`
 	VPCID        int64     `json:"vpc_id"`
+	PoolID       int64     `json:"pool_id"`
 	Name         string    `json:"name"`
 	CIDR         string    `json:"cidr"`
 	IPStart      uint32    `json:"ip_start"`

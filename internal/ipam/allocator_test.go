@@ -2,6 +2,7 @@ package ipam
 
 import (
 	"ipam/internal/models"
+	"strings"
 	"testing"
 )
 
@@ -104,12 +105,12 @@ func TestFindAvailableGaps(t *testing.T) {
 	}
 }
 
-func TestAllocateSubnet(t *testing.T) {
+func TestAllocateSubnetFromPool(t *testing.T) {
 	allocator := NewAllocator()
 
 	tests := []struct {
 		name         string
-		vpcCIDR      string
+		poolCIDR     string
 		existingCIDRs []string
 		allocPrefix  int
 		wantSuccess  bool
@@ -117,17 +118,17 @@ func TestAllocateSubnet(t *testing.T) {
 		description  string
 	}{
 		{
-			name:          "Allocate /27 in empty VPC",
-			vpcCIDR:       "10.0.0.0/16",
+			name:          "Allocate /27 in empty pool",
+			poolCIDR:      "10.0.0.0/16",
 			existingCIDRs: []string{},
 			allocPrefix:   27,
 			wantSuccess:   true,
 			wantCIDR:      "10.0.0.0/27",
-			description:   "Should allocate at VPC start",
+			description:   "Should allocate at pool start",
 		},
 		{
-			name:    "Best-fit - smallest gap",
-			vpcCIDR: "10.0.0.0/16",
+			name:     "Best-fit - smallest gap",
+			poolCIDR: "10.0.0.0/16",
 			existingCIDRs: []string{
 				"10.0.0.0/27",   // 32 IPs
 				"10.0.1.0/24",   // 256 IPs
@@ -138,8 +139,8 @@ func TestAllocateSubnet(t *testing.T) {
 			description: "Should choose smaller gap with proper alignment",
 		},
 		{
-			name:    "Allocation with proper alignment",
-			vpcCIDR: "10.0.0.0/16",
+			name:     "Allocation with proper alignment",
+			poolCIDR: "10.0.0.0/16",
 			existingCIDRs: []string{
 				"10.0.0.0/25", // ends at 10.0.0.127
 			},
@@ -149,17 +150,17 @@ func TestAllocateSubnet(t *testing.T) {
 			description: "Should align to /25 boundary",
 		},
 		{
-			name:          "Allocation too large for VPC",
-			vpcCIDR:       "10.0.0.0/16",
+			name:          "Allocation too large for pool",
+			poolCIDR:      "10.0.0.0/16",
 			existingCIDRs: []string{},
-			allocPrefix:   15, // needs 131,072 IPs but VPC only has 65,536
+			allocPrefix:   15, // needs 131,072 IPs but pool only has 65,536
 			wantSuccess:   false,
 			wantCIDR:      "",
 			description:   "Should fail - prefix too large",
 		},
 		{
-			name:    "Fragmented VPC - find best fit",
-			vpcCIDR: "10.0.0.0/16",
+			name:     "Fragmented pool - find best fit",
+			poolCIDR: "10.0.0.0/16",
 			existingCIDRs: []string{
 				"10.0.0.0/24",   // 256 IPs
 				"10.0.2.0/23",   // 512 IPs
@@ -174,13 +175,13 @@ func TestAllocateSubnet(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Setup VPC
-			vpcStart, vpcEnd, _ := CalculateIPRange(tt.vpcCIDR)
-			vpc := &models.VPC{
-				Name:    "test-vpc",
-				CIDR:    tt.vpcCIDR,
-				IPStart: vpcStart,
-				IPEnd:   vpcEnd,
+			// Setup Pool
+			poolStart, poolEnd, _ := CalculateIPRange(tt.poolCIDR)
+			pool := &models.Pool{
+				Name:    "test-pool",
+				CIDR:    tt.poolCIDR,
+				IPStart: poolStart,
+				IPEnd:   poolEnd,
 			}
 
 			// Setup existing subnets
@@ -199,19 +200,19 @@ func TestAllocateSubnet(t *testing.T) {
 			}
 
 			// Attempt allocation
-			result, err := allocator.AllocateSubnet(vpc, tt.allocPrefix, subnets)
+			result, err := allocator.AllocateSubnetFromPool(pool, tt.allocPrefix, subnets)
 
 			if tt.wantSuccess {
 				if err != nil {
-					t.Errorf("%s: AllocateSubnet() unexpected error = %v", tt.description, err)
+					t.Errorf("%s: AllocateSubnetFromPool() unexpected error = %v", tt.description, err)
 					return
 				}
 				if !result.Success {
-					t.Errorf("%s: AllocateSubnet() failed, wanted success", tt.description)
+					t.Errorf("%s: AllocateSubnetFromPool() failed, wanted success", tt.description)
 					return
 				}
 				if result.CIDR != tt.wantCIDR {
-					t.Errorf("%s: AllocateSubnet() CIDR = %s, want %s", tt.description, result.CIDR, tt.wantCIDR)
+					t.Errorf("%s: AllocateSubnetFromPool() CIDR = %s, want %s", tt.description, result.CIDR, tt.wantCIDR)
 				}
 
 				// Verify alignment
@@ -230,43 +231,43 @@ func TestAllocateSubnet(t *testing.T) {
 				}
 			} else {
 				if err == nil {
-					t.Errorf("%s: AllocateSubnet() expected error, got success", tt.description)
+					t.Errorf("%s: AllocateSubnetFromPool() expected error, got success", tt.description)
 				}
 			}
 		})
 	}
 }
 
-func TestCalculatePossibleAllocations(t *testing.T) {
+func TestCalculatePossibleAllocationsInPool(t *testing.T) {
 	allocator := NewAllocator()
 
 	tests := []struct {
 		name          string
-		vpcCIDR       string
+		poolCIDR      string
 		existingCIDRs []string
 		checkPrefix   int
 		wantCount     int
 		description   string
 	}{
 		{
-			name:          "Empty VPC - many /27 possible",
-			vpcCIDR:       "10.0.0.0/16",
+			name:          "Empty pool - many /27 possible",
+			poolCIDR:      "10.0.0.0/16",
 			existingCIDRs: []string{},
 			checkPrefix:   27,
 			wantCount:     2048, // 65536 / 32
 			description:   "Should fit 2048 /27 subnets",
 		},
 		{
-			name:          "Empty VPC - one /16 possible",
-			vpcCIDR:       "10.0.0.0/16",
+			name:          "Empty pool - one /16 possible",
+			poolCIDR:      "10.0.0.0/16",
 			existingCIDRs: []string{},
 			checkPrefix:   16,
 			wantCount:     1,
 			description:   "Should fit exactly one /16",
 		},
 		{
-			name:    "Partially filled VPC",
-			vpcCIDR: "10.0.0.0/16",
+			name:     "Partially filled pool",
+			poolCIDR: "10.0.0.0/16",
 			existingCIDRs: []string{
 				"10.0.0.0/24", // takes 256 IPs
 			},
@@ -275,8 +276,8 @@ func TestCalculatePossibleAllocations(t *testing.T) {
 			description: "Should calculate remaining /24 slots",
 		},
 		{
-			name:          "Prefix too large for VPC",
-			vpcCIDR:       "10.0.0.0/16",
+			name:          "Prefix too large for pool",
+			poolCIDR:      "10.0.0.0/16",
 			existingCIDRs: []string{},
 			checkPrefix:   15,
 			wantCount:     0,
@@ -286,13 +287,13 @@ func TestCalculatePossibleAllocations(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Setup VPC
-			vpcStart, vpcEnd, _ := CalculateIPRange(tt.vpcCIDR)
-			vpc := &models.VPC{
-				Name:    "test-vpc",
-				CIDR:    tt.vpcCIDR,
-				IPStart: vpcStart,
-				IPEnd:   vpcEnd,
+			// Setup Pool
+			poolStart, poolEnd, _ := CalculateIPRange(tt.poolCIDR)
+			pool := &models.Pool{
+				Name:    "test-pool",
+				CIDR:    tt.poolCIDR,
+				IPStart: poolStart,
+				IPEnd:   poolEnd,
 			}
 
 			// Setup existing subnets
@@ -310,30 +311,30 @@ func TestCalculatePossibleAllocations(t *testing.T) {
 				})
 			}
 
-			count, err := allocator.CalculatePossibleAllocations(vpc, tt.checkPrefix, subnets)
+			count, err := allocator.CalculatePossibleAllocationsInPool(pool, tt.checkPrefix, subnets)
 			if err != nil {
-				t.Errorf("%s: CalculatePossibleAllocations() error = %v", tt.description, err)
+				t.Errorf("%s: CalculatePossibleAllocationsInPool() error = %v", tt.description, err)
 				return
 			}
 
 			if count != tt.wantCount {
-				t.Errorf("%s: CalculatePossibleAllocations() = %d, want %d",
+				t.Errorf("%s: CalculatePossibleAllocationsInPool() = %d, want %d",
 					tt.description, count, tt.wantCount)
 			}
 		})
 	}
 }
 
-func TestBestFitSelection(t *testing.T) {
+func TestBestFitSelectionInPool(t *testing.T) {
 	allocator := NewAllocator()
 
-	// Create VPC with specific gaps
-	vpcStart, vpcEnd, _ := CalculateIPRange("10.0.0.0/16")
-	vpc := &models.VPC{
-		Name:    "test-vpc",
+	// Create Pool with specific gaps
+	poolStart, poolEnd, _ := CalculateIPRange("10.0.0.0/16")
+	pool := &models.Pool{
+		Name:    "test-pool",
 		CIDR:    "10.0.0.0/16",
-		IPStart: vpcStart,
-		IPEnd:   vpcEnd,
+		IPStart: poolStart,
+		IPEnd:   poolEnd,
 	}
 
 	// Create subnets that leave specific gaps:
@@ -359,13 +360,13 @@ func TestBestFitSelection(t *testing.T) {
 	}
 
 	// Test that /25 (128 IPs) chooses the smaller gap (192 IPs) over the larger one
-	result, err := allocator.AllocateSubnet(vpc, 25, subnets)
+	result, err := allocator.AllocateSubnetFromPool(pool, 25, subnets)
 	if err != nil {
-		t.Fatalf("AllocateSubnet() error = %v", err)
+		t.Fatalf("AllocateSubnetFromPool() error = %v", err)
 	}
 
 	if !result.Success {
-		t.Fatal("AllocateSubnet() failed, expected success")
+		t.Fatal("AllocateSubnetFromPool() failed, expected success")
 	}
 
 	// The allocation should be in the first gap (smaller)
@@ -374,6 +375,28 @@ func TestBestFitSelection(t *testing.T) {
 	if result.CIDR != expectedCIDR {
 		t.Errorf("Best-fit failed: got %s, want %s (should choose smaller gap)",
 			result.CIDR, expectedCIDR)
+	}
+}
+
+func TestAllocateSubnetDeprecated(t *testing.T) {
+	allocator := NewAllocator()
+	
+	// Create a fake VPC (this method is deprecated)
+	vpc := &models.VPC{
+		Name: "test-vpc",
+	}
+	
+	var subnets []models.Subnet
+	
+	// This should return an error directing users to use pool-based allocation
+	_, err := allocator.AllocateSubnet(vpc, 24, subnets)
+	if err == nil {
+		t.Error("AllocateSubnet() should return error directing to use pool-based allocation")
+	}
+	
+	// Check that error message mentions pools
+	if !strings.Contains(err.Error(), "pool") {
+		t.Errorf("Error message should mention pools, got: %v", err)
 	}
 }
 
@@ -404,14 +427,14 @@ func BenchmarkFindAvailableGaps(b *testing.B) {
 	}
 }
 
-func BenchmarkAllocateSubnet(b *testing.B) {
+func BenchmarkAllocateSubnetFromPool(b *testing.B) {
 	allocator := NewAllocator()
-	vpcStart, vpcEnd, _ := CalculateIPRange("10.0.0.0/16")
-	vpc := &models.VPC{
-		Name:    "test",
+	poolStart, poolEnd, _ := CalculateIPRange("10.0.0.0/16")
+	pool := &models.Pool{
+		Name:    "test-pool",
 		CIDR:    "10.0.0.0/16",
-		IPStart: vpcStart,
-		IPEnd:   vpcEnd,
+		IPStart: poolStart,
+		IPEnd:   poolEnd,
 	}
 
 	subnets := []models.Subnet{
@@ -420,6 +443,6 @@ func BenchmarkAllocateSubnet(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		allocator.AllocateSubnet(vpc, 24, subnets)
+		allocator.AllocateSubnetFromPool(pool, 24, subnets)
 	}
 }

@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	vpcName      string
-	prefixLength string
-	subnetName   string
+	subnetVPCName      string
+	subnetPoolName     string
+	subnetPrefixLength string
+	subnetName         string
 )
 
 var subnetCmd = &cobra.Command{
@@ -25,13 +26,16 @@ var subnetCmd = &cobra.Command{
 var subnetAllocateCmd = &cobra.Command{
 	Use:   "allocate",
 	Short: "Allocate a new subnet",
-	Long:  `Allocate a new subnet using best-fit algorithm with proper CIDR alignment`,
+	Long:  `Allocate a new subnet from a specific pool using best-fit algorithm with proper CIDR alignment`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Validate flags
-		if vpcName == "" {
+		if subnetVPCName == "" {
 			return fmt.Errorf("--vpc flag is required")
 		}
-		if prefixLength == "" {
+		if subnetPoolName == "" {
+			return fmt.Errorf("--pool flag is required")
+		}
+		if subnetPrefixLength == "" {
 			return fmt.Errorf("--prefix flag is required")
 		}
 		if subnetName == "" {
@@ -39,33 +43,43 @@ var subnetAllocateCmd = &cobra.Command{
 		}
 
 		// Parse prefix length
-		prefix, err := parsePrefixLength(prefixLength)
+		prefix, err := parsePrefixLength(subnetPrefixLength)
 		if err != nil {
 			return err
 		}
 
 		// Get VPC
-		vpc, err := database.GetVPCByName(vpcName)
+		vpc, err := database.GetVPCByName(subnetVPCName)
 		if err != nil {
 			return err
 		}
 
-		// Get existing subnets
-		subnets, err := database.ListSubnetsByVPC(vpcName)
+		// Get Pool
+		pool, err := database.GetPoolByName(subnetVPCName, subnetPoolName)
 		if err != nil {
 			return err
 		}
 
-		// Check if subnet name already exists
-		for _, subnet := range subnets {
+		// Get existing subnets in this pool
+		subnets, err := database.ListSubnetsByPool(subnetVPCName, subnetPoolName)
+		if err != nil {
+			return err
+		}
+
+		// Check if subnet name already exists in VPC
+		allSubnets, err := database.ListSubnetsByVPC(subnetVPCName)
+		if err != nil {
+			return err
+		}
+		for _, subnet := range allSubnets {
 			if subnet.Name == subnetName {
-				return fmt.Errorf("subnet name '%s' already exists in VPC '%s'", subnetName, vpcName)
+				return fmt.Errorf("subnet name '%s' already exists in VPC '%s'", subnetName, subnetVPCName)
 			}
 		}
 
 		// Allocate subnet using best-fit algorithm
 		allocator := ipam.NewAllocator()
-		result, err := allocator.AllocateSubnet(vpc, prefix, subnets)
+		result, err := allocator.AllocateSubnetFromPool(pool, prefix, subnets)
 		if err != nil {
 			return err
 		}
@@ -80,6 +94,7 @@ var subnetAllocateCmd = &cobra.Command{
 		// Create subnet record
 		subnet := &models.Subnet{
 			VPCID:        vpc.ID,
+			PoolID:       pool.ID,
 			Name:         subnetName,
 			CIDR:         result.CIDR,
 			IPStart:      result.IPStart,
@@ -92,7 +107,7 @@ var subnetAllocateCmd = &cobra.Command{
 			return err
 		}
 
-		fmt.Printf("✓ Allocated %s as '%s'\n", result.CIDR, subnetName)
+		fmt.Printf("✓ Allocated %s as '%s' from pool '%s'\n", result.CIDR, subnetName, subnetPoolName)
 		return nil
 	},
 }
@@ -102,29 +117,44 @@ var subnetListCmd = &cobra.Command{
 	Short: "List all subnets in a VPC",
 	Long:  `List all allocated subnets in a specific VPC`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if vpcName == "" {
+		if subnetVPCName == "" {
 			return fmt.Errorf("--vpc flag is required")
 		}
 
-		subnets, err := database.ListSubnetsByVPC(vpcName)
+		subnets, err := database.ListSubnetsByVPC(subnetVPCName)
 		if err != nil {
 			return err
 		}
 
 		if len(subnets) == 0 {
-			fmt.Printf("No subnets found in VPC '%s'\n", vpcName)
+			fmt.Printf("No subnets found in VPC '%s'\n", subnetVPCName)
 			return nil
 		}
 
 		// Print header
-		fmt.Printf("%-20s %-18s %-10s %-20s\n",
-			"NAME", "CIDR", "SIZE", "CREATED")
-		fmt.Println(strings.Repeat("-", 75))
+		fmt.Printf("%-20s %-15s %-18s %-10s %-20s\n",
+			"NAME", "POOL", "CIDR", "SIZE", "CREATED")
+		fmt.Println(strings.Repeat("-", 85))
+
+		// Get pool information for display
+		pools := make(map[int64]string)
+		allPools, err := database.ListPoolsByVPC(subnetVPCName)
+		if err != nil {
+			return err
+		}
+		for _, pool := range allPools {
+			pools[pool.ID] = pool.Name
+		}
 
 		// Print subnets
 		for _, subnet := range subnets {
-			fmt.Printf("%-20s %-18s %-10s %-20s\n",
+			poolName := pools[subnet.PoolID]
+			if poolName == "" {
+				poolName = "unknown"
+			}
+			fmt.Printf("%-20s %-15s %-18s %-10s %-20s\n",
 				subnet.Name,
+				poolName,
 				subnet.CIDR,
 				formatNumber(subnet.Size),
 				subnet.CreatedAt.Format("2006-01-02 15:04:05"),
@@ -140,14 +170,14 @@ var subnetShowCmd = &cobra.Command{
 	Short: "Show subnet details",
 	Long:  `Show detailed information about a specific subnet`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if vpcName == "" {
+		if subnetVPCName == "" {
 			return fmt.Errorf("--vpc flag is required")
 		}
 		if subnetName == "" {
 			return fmt.Errorf("--name flag is required")
 		}
 
-		subnet, err := database.GetSubnetByName(vpcName, subnetName)
+		subnet, err := database.GetSubnetByName(subnetVPCName, subnetName)
 		if err != nil {
 			return err
 		}
@@ -169,7 +199,7 @@ var subnetDeleteCmd = &cobra.Command{
 	Short: "Delete a subnet",
 	Long:  `Delete/deallocate a subnet from a VPC`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if vpcName == "" {
+		if subnetVPCName == "" {
 			return fmt.Errorf("--vpc flag is required")
 		}
 		if subnetName == "" {
@@ -177,12 +207,12 @@ var subnetDeleteCmd = &cobra.Command{
 		}
 
 		// Get subnet to retrieve size before deletion
-		subnet, err := database.GetSubnetByName(vpcName, subnetName)
+		subnet, err := database.GetSubnetByName(subnetVPCName, subnetName)
 		if err != nil {
 			return err
 		}
 
-		if err := database.DeleteSubnet(vpcName, subnetName); err != nil {
+		if err := database.DeleteSubnet(subnetVPCName, subnetName); err != nil {
 			return err
 		}
 
@@ -199,19 +229,20 @@ func init() {
 	subnetCmd.AddCommand(subnetDeleteCmd)
 
 	// Flags for allocate command
-	subnetAllocateCmd.Flags().StringVar(&vpcName, "vpc", "", "VPC name (required)")
-	subnetAllocateCmd.Flags().StringVar(&prefixLength, "prefix", "", "Prefix length (e.g., /27) (required)")
+	subnetAllocateCmd.Flags().StringVar(&subnetVPCName, "vpc", "", "VPC name (required)")
+	subnetAllocateCmd.Flags().StringVar(&subnetPoolName, "pool", "", "Pool name (required)")
+	subnetAllocateCmd.Flags().StringVar(&subnetPrefixLength, "prefix", "", "Prefix length (e.g., /27) (required)")
 	subnetAllocateCmd.Flags().StringVar(&subnetName, "name", "", "Subnet name (required)")
 
 	// Flags for list command
-	subnetListCmd.Flags().StringVar(&vpcName, "vpc", "", "VPC name (required)")
+	subnetListCmd.Flags().StringVar(&subnetVPCName, "vpc", "", "VPC name (required)")
 
 	// Flags for show command
-	subnetShowCmd.Flags().StringVar(&vpcName, "vpc", "", "VPC name (required)")
+	subnetShowCmd.Flags().StringVar(&subnetVPCName, "vpc", "", "VPC name (required)")
 	subnetShowCmd.Flags().StringVar(&subnetName, "name", "", "Subnet name (required)")
 
 	// Flags for delete command
-	subnetDeleteCmd.Flags().StringVar(&vpcName, "vpc", "", "VPC name (required)")
+	subnetDeleteCmd.Flags().StringVar(&subnetVPCName, "vpc", "", "VPC name (required)")
 	subnetDeleteCmd.Flags().StringVar(&subnetName, "name", "", "Subnet name (required)")
 }
 

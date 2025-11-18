@@ -30,11 +30,7 @@ func TestCreateVPC(t *testing.T) {
 	defer cleanup()
 
 	vpc := &models.VPC{
-		Name:     "test-vpc",
-		CIDR:     "10.0.0.0/16",
-		IPStart:  167772160,
-		IPEnd:    167837695,
-		TotalIPs: 65536,
+		Name: "test-vpc",
 	}
 
 	err := db.CreateVPC(vpc)
@@ -52,19 +48,11 @@ func TestCreateVPC_DuplicateName(t *testing.T) {
 	defer cleanup()
 
 	vpc1 := &models.VPC{
-		Name:     "duplicate",
-		CIDR:     "10.0.0.0/16",
-		IPStart:  167772160,
-		IPEnd:    167837695,
-		TotalIPs: 65536,
+		Name: "duplicate",
 	}
 
 	vpc2 := &models.VPC{
-		Name:     "duplicate",
-		CIDR:     "192.168.0.0/16",
-		IPStart:  3232235520,
-		IPEnd:    3232301055,
-		TotalIPs: 65536,
+		Name: "duplicate",
 	}
 
 	if err := db.CreateVPC(vpc1); err != nil {
@@ -82,11 +70,7 @@ func TestGetVPCByName(t *testing.T) {
 	defer cleanup()
 
 	original := &models.VPC{
-		Name:     "test-vpc",
-		CIDR:     "10.0.0.0/16",
-		IPStart:  167772160,
-		IPEnd:    167837695,
-		TotalIPs: 65536,
+		Name: "test-vpc",
 	}
 
 	if err := db.CreateVPC(original); err != nil {
@@ -100,12 +84,6 @@ func TestGetVPCByName(t *testing.T) {
 
 	if retrieved.Name != original.Name {
 		t.Errorf("GetVPCByName() Name = %s, want %s", retrieved.Name, original.Name)
-	}
-	if retrieved.CIDR != original.CIDR {
-		t.Errorf("GetVPCByName() CIDR = %s, want %s", retrieved.CIDR, original.CIDR)
-	}
-	if retrieved.IPStart != original.IPStart {
-		t.Errorf("GetVPCByName() IPStart = %d, want %d", retrieved.IPStart, original.IPStart)
 	}
 }
 
@@ -125,9 +103,9 @@ func TestListVPCs(t *testing.T) {
 
 	// Create multiple VPCs
 	vpcs := []*models.VPC{
-		{Name: "vpc1", CIDR: "10.0.0.0/16", IPStart: 167772160, IPEnd: 167837695, TotalIPs: 65536},
-		{Name: "vpc2", CIDR: "172.16.0.0/16", IPStart: 2886729728, IPEnd: 2886795263, TotalIPs: 65536},
-		{Name: "vpc3", CIDR: "192.168.0.0/16", IPStart: 3232235520, IPEnd: 3232301055, TotalIPs: 65536},
+		{Name: "vpc1"},
+		{Name: "vpc2"},
+		{Name: "vpc3"},
 	}
 
 	for _, vpc := range vpcs {
@@ -151,11 +129,7 @@ func TestDeleteVPC(t *testing.T) {
 	defer cleanup()
 
 	vpc := &models.VPC{
-		Name:     "delete-me",
-		CIDR:     "10.0.0.0/16",
-		IPStart:  167772160,
-		IPEnd:    167837695,
-		TotalIPs: 65536,
+		Name: "delete-me",
 	}
 
 	if err := db.CreateVPC(vpc); err != nil {
@@ -178,34 +152,60 @@ func TestDeleteVPC_WithSubnets(t *testing.T) {
 	defer cleanup()
 
 	vpc := &models.VPC{
-		Name:     "vpc-with-subnets",
-		CIDR:     "10.0.0.0/16",
-		IPStart:  167772160,
-		IPEnd:    167837695,
-		TotalIPs: 65536,
+		Name: "vpc-with-pools",
 	}
 
 	if err := db.CreateVPC(vpc); err != nil {
 		t.Fatalf("CreateVPC() failed: %v", err)
 	}
 
-	subnet := &models.Subnet{
-		VPCID:        vpc.ID,
-		Name:         "test-subnet",
-		CIDR:         "10.0.0.0/24",
-		IPStart:      167772160,
-		IPEnd:        167772415,
-		PrefixLength: 24,
-		Size:         256,
+	pool := &models.Pool{
+		VPCID:    vpc.ID,
+		Name:     "test-pool",
+		CIDR:     "10.0.0.0/16",
+		IPStart:  167772160,
+		IPEnd:    167837695,
+		TotalIPs: 65536,
 	}
 
-	if err := db.CreateSubnet(subnet); err != nil {
-		t.Fatalf("CreateSubnet() failed: %v", err)
+	if err := db.CreatePool(pool); err != nil {
+		t.Fatalf("CreatePool() failed: %v", err)
 	}
 
-	err := db.DeleteVPC("vpc-with-subnets")
+	err := db.DeleteVPC("vpc-with-pools")
 	if err == nil {
-		t.Error("DeleteVPC() should fail when subnets exist")
+		t.Error("DeleteVPC() should fail when pools exist")
+	}
+}
+
+func TestCreatePool(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	vpc := &models.VPC{
+		Name: "test-vpc",
+	}
+
+	if err := db.CreateVPC(vpc); err != nil {
+		t.Fatalf("CreateVPC() failed: %v", err)
+	}
+
+	pool := &models.Pool{
+		VPCID:    vpc.ID,
+		Name:     "test-pool",
+		CIDR:     "10.0.0.0/16",
+		IPStart:  167772160,
+		IPEnd:    167837695,
+		TotalIPs: 65536,
+	}
+
+	err := db.CreatePool(pool)
+	if err != nil {
+		t.Fatalf("CreatePool() error = %v", err)
+	}
+
+	if pool.ID == 0 {
+		t.Error("CreatePool() did not set Pool ID")
 	}
 }
 
@@ -214,19 +214,29 @@ func TestCreateSubnet(t *testing.T) {
 	defer cleanup()
 
 	vpc := &models.VPC{
-		Name:     "test-vpc",
-		CIDR:     "10.0.0.0/16",
-		IPStart:  167772160,
-		IPEnd:    167837695,
-		TotalIPs: 65536,
+		Name: "test-vpc",
 	}
 
 	if err := db.CreateVPC(vpc); err != nil {
 		t.Fatalf("CreateVPC() failed: %v", err)
 	}
 
+	pool := &models.Pool{
+		VPCID:    vpc.ID,
+		Name:     "test-pool",
+		CIDR:     "10.0.0.0/16",
+		IPStart:  167772160,
+		IPEnd:    167837695,
+		TotalIPs: 65536,
+	}
+
+	if err := db.CreatePool(pool); err != nil {
+		t.Fatalf("CreatePool() failed: %v", err)
+	}
+
 	subnet := &models.Subnet{
 		VPCID:        vpc.ID,
+		PoolID:       pool.ID,
 		Name:         "test-subnet",
 		CIDR:         "10.0.0.0/24",
 		IPStart:      167772160,
@@ -245,67 +255,36 @@ func TestCreateSubnet(t *testing.T) {
 	}
 }
 
-func TestListSubnetsByVPC(t *testing.T) {
-	db, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	vpc := &models.VPC{
-		Name:     "test-vpc",
-		CIDR:     "10.0.0.0/16",
-		IPStart:  167772160,
-		IPEnd:    167837695,
-		TotalIPs: 65536,
-	}
-
-	if err := db.CreateVPC(vpc); err != nil {
-		t.Fatalf("CreateVPC() failed: %v", err)
-	}
-
-	subnets := []*models.Subnet{
-		{VPCID: vpc.ID, Name: "subnet1", CIDR: "10.0.0.0/24", IPStart: 167772160, IPEnd: 167772415, PrefixLength: 24, Size: 256},
-		{VPCID: vpc.ID, Name: "subnet2", CIDR: "10.0.1.0/24", IPStart: 167772416, IPEnd: 167772671, PrefixLength: 24, Size: 256},
-	}
-
-	for _, subnet := range subnets {
-		if err := db.CreateSubnet(subnet); err != nil {
-			t.Fatalf("CreateSubnet() failed: %v", err)
-		}
-	}
-
-	list, err := db.ListSubnetsByVPC("test-vpc")
-	if err != nil {
-		t.Fatalf("ListSubnetsByVPC() error = %v", err)
-	}
-
-	if len(list) != 2 {
-		t.Errorf("ListSubnetsByVPC() returned %d subnets, want 2", len(list))
-	}
-
-	// Verify order by ip_start
-	if list[0].IPStart > list[1].IPStart {
-		t.Error("ListSubnetsByVPC() should return subnets ordered by ip_start")
-	}
-}
-
 func TestGetVPCWithStats(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()
 
 	vpc := &models.VPC{
-		Name:     "test-vpc",
-		CIDR:     "10.0.0.0/16",
-		IPStart:  167772160,
-		IPEnd:    167837695,
-		TotalIPs: 65536,
+		Name: "test-vpc",
 	}
 
 	if err := db.CreateVPC(vpc); err != nil {
 		t.Fatalf("CreateVPC() failed: %v", err)
 	}
 
-	// Add subnet
+	// Create pool
+	pool := &models.Pool{
+		VPCID:    vpc.ID,
+		Name:     "test-pool",
+		CIDR:     "10.0.0.0/16",
+		IPStart:  167772160,
+		IPEnd:    167837695,
+		TotalIPs: 65536,
+	}
+
+	if err := db.CreatePool(pool); err != nil {
+		t.Fatalf("CreatePool() failed: %v", err)
+	}
+
+	// Add subnet to pool
 	subnet := &models.Subnet{
 		VPCID:        vpc.ID,
+		PoolID:       pool.ID,
 		Name:         "test-subnet",
 		CIDR:         "10.0.0.0/24",
 		IPStart:      167772160,
@@ -342,19 +321,29 @@ func TestDeleteSubnet(t *testing.T) {
 	defer cleanup()
 
 	vpc := &models.VPC{
-		Name:     "test-vpc",
-		CIDR:     "10.0.0.0/16",
-		IPStart:  167772160,
-		IPEnd:    167837695,
-		TotalIPs: 65536,
+		Name: "test-vpc",
 	}
 
 	if err := db.CreateVPC(vpc); err != nil {
 		t.Fatalf("CreateVPC() failed: %v", err)
 	}
 
+	pool := &models.Pool{
+		VPCID:    vpc.ID,
+		Name:     "test-pool",
+		CIDR:     "10.0.0.0/16",
+		IPStart:  167772160,
+		IPEnd:    167837695,
+		TotalIPs: 65536,
+	}
+
+	if err := db.CreatePool(pool); err != nil {
+		t.Fatalf("CreatePool() failed: %v", err)
+	}
+
 	subnet := &models.Subnet{
 		VPCID:        vpc.ID,
+		PoolID:       pool.ID,
 		Name:         "delete-me",
 		CIDR:         "10.0.0.0/24",
 		IPStart:      167772160,
@@ -378,6 +367,90 @@ func TestDeleteSubnet(t *testing.T) {
 	}
 }
 
+func TestListPoolsByVPC(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	vpc := &models.VPC{
+		Name: "test-vpc",
+	}
+
+	if err := db.CreateVPC(vpc); err != nil {
+		t.Fatalf("CreateVPC() failed: %v", err)
+	}
+
+	pools := []*models.Pool{
+		{VPCID: vpc.ID, Name: "pool1", CIDR: "10.0.0.0/16", IPStart: 167772160, IPEnd: 167837695, TotalIPs: 65536},
+		{VPCID: vpc.ID, Name: "pool2", CIDR: "172.16.0.0/16", IPStart: 2886729728, IPEnd: 2886795263, TotalIPs: 65536},
+	}
+
+	for _, pool := range pools {
+		if err := db.CreatePool(pool); err != nil {
+			t.Fatalf("CreatePool() failed: %v", err)
+		}
+	}
+
+	list, err := db.ListPoolsByVPC("test-vpc")
+	if err != nil {
+		t.Fatalf("ListPoolsByVPC() error = %v", err)
+	}
+
+	if len(list) != 2 {
+		t.Errorf("ListPoolsByVPC() returned %d pools, want 2", len(list))
+	}
+}
+
+func TestListSubnetsByVPC(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	vpc := &models.VPC{
+		Name: "test-vpc",
+	}
+
+	if err := db.CreateVPC(vpc); err != nil {
+		t.Fatalf("CreateVPC() failed: %v", err)
+	}
+
+	pool := &models.Pool{
+		VPCID:    vpc.ID,
+		Name:     "test-pool",
+		CIDR:     "10.0.0.0/16",
+		IPStart:  167772160,
+		IPEnd:    167837695,
+		TotalIPs: 65536,
+	}
+
+	if err := db.CreatePool(pool); err != nil {
+		t.Fatalf("CreatePool() failed: %v", err)
+	}
+
+	subnets := []*models.Subnet{
+		{VPCID: vpc.ID, PoolID: pool.ID, Name: "subnet1", CIDR: "10.0.0.0/24", IPStart: 167772160, IPEnd: 167772415, PrefixLength: 24, Size: 256},
+		{VPCID: vpc.ID, PoolID: pool.ID, Name: "subnet2", CIDR: "10.0.1.0/24", IPStart: 167772416, IPEnd: 167772671, PrefixLength: 24, Size: 256},
+	}
+
+	for _, subnet := range subnets {
+		if err := db.CreateSubnet(subnet); err != nil {
+			t.Fatalf("CreateSubnet() failed: %v", err)
+		}
+	}
+
+	list, err := db.ListSubnetsByVPC("test-vpc")
+	if err != nil {
+		t.Fatalf("ListSubnetsByVPC() error = %v", err)
+	}
+
+	if len(list) != 2 {
+		t.Errorf("ListSubnetsByVPC() returned %d subnets, want 2", len(list))
+	}
+
+	// Verify order by ip_start
+	if list[0].IPStart > list[1].IPStart {
+		t.Error("ListSubnetsByVPC() should return subnets ordered by ip_start")
+	}
+}
+
 // Benchmark tests
 func BenchmarkCreateVPC(b *testing.B) {
 	tmpDir := b.TempDir()
@@ -388,11 +461,7 @@ func BenchmarkCreateVPC(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		vpc := &models.VPC{
-			Name:     "bench-vpc",
-			CIDR:     "10.0.0.0/16",
-			IPStart:  167772160,
-			IPEnd:    167837695,
-			TotalIPs: 65536,
+			Name: "bench-vpc",
 		}
 		db.CreateVPC(vpc)
 	}
@@ -407,11 +476,7 @@ func BenchmarkListVPCs(b *testing.B) {
 	// Create some VPCs
 	for i := 0; i < 10; i++ {
 		vpc := &models.VPC{
-			Name:     "vpc",
-			CIDR:     "10.0.0.0/16",
-			IPStart:  167772160,
-			IPEnd:    167837695,
-			TotalIPs: 65536,
+			Name: "vpc",
 		}
 		db.CreateVPC(vpc)
 	}
