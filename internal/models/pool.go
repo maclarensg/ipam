@@ -6,14 +6,16 @@ import (
 
 // Pool represents an IP pool within a VPC with a specific CIDR block
 type Pool struct {
-	ID        int64     `json:"id"`
-	VPCID     int64     `json:"vpc_id"`
-	Name      string    `json:"name"`
-	CIDR      string    `json:"cidr"`
-	IPStart   uint32    `json:"ip_start"`
-	IPEnd     uint32    `json:"ip_end"`
-	TotalIPs  uint32    `json:"total_ips"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	VPCID     int64     `json:"vpc_id" gorm:"not null;index;uniqueIndex:idx_vpc_pool_name"`
+	Name      string    `json:"name" gorm:"not null;uniqueIndex:idx_vpc_pool_name"`
+	CIDR      string    `json:"cidr" gorm:"not null"`
+	IPStart   uint32    `json:"ip_start" gorm:"not null"`
+	IPEnd     uint32    `json:"ip_end" gorm:"not null"`
+	TotalIPs  uint32    `json:"total_ips" gorm:"not null"`
+	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
+	VPC       VPC       `json:"-" gorm:"foreignKey:VPCID;constraint:OnDelete:CASCADE"`
+	Subnets   []Subnet  `json:"-" gorm:"foreignKey:PoolID;constraint:OnDelete:CASCADE"`
 }
 
 // PoolWithStats extends Pool with utilization statistics

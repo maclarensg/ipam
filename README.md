@@ -11,7 +11,12 @@ A CLI-based IPAM tool for managing IPv4 address allocation across multiple VPCs 
 - **CIDR Alignment**: Ensures all subnets are properly aligned to CIDR boundaries
 - **Utilization Tracking**: Monitor IP usage across VPCs, pools, and subnets
 - **Smart Suggestions**: Get helpful suggestions when allocation fails
-- **SQLite Backend**: Persistent storage in a single database file
+- **Multi-Database Support**: Choose between SQLite (file-based) or PostgreSQL
+- **Flexible Configuration**: YAML config file with environment variable override support
+- **Interactive Setup**: Guided configuration wizard with `ipam setup` command
+- **HTML Reports**: Generate beautiful, styled HTML reports with charts and visualizations (fully offline)
+- **Database Abstraction**: GORM-based ORM for robust database operations
+- **Safe Cascade Delete**: Force delete VPCs and Pools with dual-flag safety mechanism
 
 ## Installation
 
@@ -85,6 +90,78 @@ go test ./... -v
 
 See [TESTING.md](TESTING.md) for detailed test documentation.
 
+## Configuration
+
+IPAM supports flexible database configuration through multiple methods.
+
+### Initial Setup
+
+When you first run IPAM, use the interactive setup wizard:
+
+```bash
+./ipam setup
+```
+
+This will guide you through:
+1. Selecting your database type (SQLite or PostgreSQL)
+2. Configuring connection details
+3. Testing the database connection
+4. Saving the configuration to `~/.ipam/config.yaml`
+
+### Configuration File
+
+The configuration is stored in YAML format at `~/.ipam/config.yaml`:
+
+```yaml
+database:
+  type: sqlite  # or postgresql
+  url: /home/user/.ipam/ipam.db  # or postgresql://user:pass@host:port/db
+```
+
+**SQLite Configuration:**
+```yaml
+database:
+  type: sqlite
+  url: /home/user/.ipam/ipam.db
+```
+
+**PostgreSQL Configuration:**
+```yaml
+database:
+  type: postgresql
+  url: postgresql://username:password@localhost:5432/ipam
+```
+
+### Environment Variables
+
+Environment variables override the configuration file, useful for CI/CD or different environments:
+
+```bash
+# Set database type
+export IPAM_DB_TYPE=postgresql
+
+# Set database connection string
+export IPAM_DB_URL=postgresql://postgres:postgres@localhost:5432/ipam
+
+# Now run IPAM commands
+./ipam vpc list
+```
+
+### Custom Config Location
+
+Specify a different config file location:
+
+```bash
+./ipam --config /path/to/custom/config.yaml vpc list
+```
+
+### Auto-Migration
+
+If you have an existing SQLite database at `~/.ipam/ipam.db`, IPAM will automatically:
+1. Detect the existing database
+2. Create a configuration file pointing to it
+3. Migrate the schema to work with GORM
+
 ## Usage
 
 ### VPC Commands
@@ -114,6 +191,27 @@ See [TESTING.md](TESTING.md) for detailed test documentation.
 # Note: VPC can only be deleted if no pools exist
 ```
 
+#### Force delete a VPC (cascade delete)
+```bash
+# Show warning and require confirmation
+./ipam vpc delete production --force --yes
+# ⚠️  WARNING: Force delete VPC 'production'
+#    This will permanently delete:
+#    • 2 pool(s)
+#    • 15 subnet(s)
+#    • 131,072 total IPs
+#
+# ✓ VPC 'production' and all its resources deleted
+#   • Deleted 15 subnet(s)
+#   • Deleted 2 pool(s)
+#   • Freed 131,072 IPs
+```
+
+**Safety mechanism**:
+- `--force` flag alone will NOT work - requires `--yes` flag for confirmation
+- Shows detailed warning about what will be deleted before execution
+- Prevents accidental data loss
+
 ### Pool Commands
 
 #### Create an IP pool
@@ -137,6 +235,25 @@ See [TESTING.md](TESTING.md) for detailed test documentation.
 ./ipam pool delete --vpc production --name main-pool
 # Note: Pool can only be deleted if no subnets exist
 ```
+
+#### Force delete a pool (cascade delete)
+```bash
+# Show warning and require confirmation
+./ipam pool delete --vpc production --name main-pool --force --yes
+# ⚠️  WARNING: Force delete pool 'main-pool' in VPC 'production'
+#    This will permanently delete:
+#    • 8 subnet(s)
+#    • 2,048 used IPs
+#
+# ✓ Pool 'main-pool' and all its subnets deleted from VPC 'production'
+#   • Deleted 8 subnet(s)
+#   • Freed 2,048 IPs
+```
+
+**Safety mechanism**:
+- `--force` flag alone will NOT work - requires `--yes` flag for confirmation
+- Shows detailed warning about what will be deleted before execution
+- Prevents accidental data loss
 
 ### Subnet Commands
 
@@ -195,9 +312,32 @@ The allocation algorithm will:
 # Shows if prefix can fit and provides suggestions if not
 ```
 
+#### Generate report for all VPCs
+```bash
+./ipam report all
+# Shows comprehensive report for all VPCs, pools, and subnets
+```
+
+#### Generate HTML report
+```bash
+./ipam report all -o report.html
+# Generates a beautiful, styled HTML report with charts and visualizations
+# Output: ✓ HTML report generated: report.html
+```
+
+The HTML report includes:
+- **Summary Dashboard**: Overview of all VPCs, pools, subnets, and IP utilization
+- **Visual Charts**: Color-coded utilization bars and statistics
+- **Hierarchical View**: All VPCs → Pools → Subnets in an organized layout
+- **Responsive Design**: Beautiful gradient styling with modern UI
+- **Fully Offline**: Single HTML file with embedded styles and Chart.js library (no internet required)
+
 ## Example Workflow
 
 ```bash
+# 0. First-time setup (optional - auto-configures if skipped)
+./ipam setup
+
 # 1. Create a VPC
 ./ipam vpc create production
 
@@ -233,6 +373,15 @@ The allocation algorithm will:
 
 # 11. Allocate a new subnet (uses best-fit algorithm within the pool)
 ./ipam subnet allocate --vpc production --pool main-pool --prefix /25 --name new-tier
+
+# 12. Generate comprehensive HTML report for all VPCs
+./ipam report all -o ipam-report.html
+
+# 13. Force delete a pool with all its subnets (requires confirmation)
+./ipam pool delete --vpc production --name secondary-pool --force --yes
+
+# 14. Force delete a VPC with all pools and subnets (requires confirmation)
+./ipam vpc delete production --force --yes
 ```
 
 ## Best-Fit Algorithm
@@ -254,13 +403,44 @@ For a /25 subnet (128 IPs):
 
 ## Database
 
-The tool uses SQLite for persistent storage. By default, the database is located at:
-- `~/.ipam/ipam.db`
+IPAM supports multiple database backends:
 
-You can specify a different location using the `--db` flag:
-```bash
-./ipam --db ./custom.db vpc list
-```
+### SQLite (Default)
+File-based database, ideal for single-user scenarios and development:
+- **Default location**: `~/.ipam/ipam.db`
+- **Configuration**: Automatically configured on first run
+- **Use case**: Local development, single server deployments
+
+### PostgreSQL
+Production-ready relational database for multi-user and enterprise scenarios:
+- **Configuration**: Use `ipam setup` or manual YAML config
+- **Connection string format**: `postgresql://username:password@host:port/database`
+- **Use case**: Production environments, multiple users, high availability
+
+### Configuration Methods
+
+1. **Interactive setup** (recommended):
+   ```bash
+   ./ipam setup
+   ```
+
+2. **Configuration file** (`~/.ipam/config.yaml`):
+   ```yaml
+   database:
+     type: postgresql
+     url: postgresql://user:pass@localhost:5432/ipam
+   ```
+
+3. **Environment variables** (highest priority):
+   ```bash
+   export IPAM_DB_TYPE=postgresql
+   export IPAM_DB_URL=postgresql://user:pass@localhost:5432/ipam
+   ```
+
+4. **Custom config location**:
+   ```bash
+   ./ipam --config /path/to/config.yaml vpc list
+   ```
 
 ## Error Handling
 
@@ -273,6 +453,7 @@ The tool provides clear error messages:
 - **Insufficient space**: Shows suggestions for prefix sizes that CAN be allocated from the pool
 - **VPC deletion**: "cannot delete VPC 'production': 2 pool(s) still exist"
 - **Pool deletion**: "cannot delete pool 'main-pool': 5 subnet(s) still exist"
+- **Force delete without confirmation**: "--force requires --yes flag to confirm cascade delete. This action cannot be undone!"
 
 ## Architecture
 
@@ -280,22 +461,30 @@ The tool provides clear error messages:
 ipam/
 ├── main.go                    # Entry point
 ├── cmd/
-│   ├── root.go               # Root command and database initialization
+│   ├── root.go               # Root command and config/database initialization
+│   ├── setup.go              # Interactive database setup wizard
 │   ├── vpc.go                # VPC commands (create, list, show, delete)
 │   ├── pool.go               # Pool commands (create, list, show, delete)
 │   ├── subnet.go             # Subnet commands (allocate, list, show, delete)
-│   └── report.go             # Reporting commands (VPC and pool reports)
+│   └── report.go             # Reporting commands (text and HTML reports)
 ├── internal/
+│   ├── config/
+│   │   ├── config.go         # YAML configuration management
+│   │   └── config_test.go    # Configuration tests
 │   ├── db/
-│   │   └── database.go       # SQLite operations and CRUD (VPC, Pool, Subnet)
+│   │   ├── interface.go      # Database interface definition
+│   │   ├── database_gorm.go  # GORM implementation (SQLite & PostgreSQL)
+│   │   └── database_test.go  # Database tests
+│   ├── report/
+│   │   └── html.go           # HTML report generator with styling
 │   ├── ipam/
 │   │   ├── calculator.go     # IP ↔ Int conversion, CIDR calculations
 │   │   ├── allocator.go      # Pool-based best-fit allocation algorithm
 │   │   └── validator.go      # Overlap detection and validation
 │   └── models/
-│       ├── vpc.go            # VPC data model (contains pools)
-│       ├── pool.go           # Pool data model (contains subnets)
-│       └── subnet.go         # Subnet data model (belongs to pool)
+│       ├── vpc.go            # VPC data model with GORM tags
+│       ├── pool.go           # Pool data model with GORM tags
+│       └── subnet.go         # Subnet data model with GORM tags
 └── README.md
 ```
 
@@ -327,12 +516,18 @@ The tool has been tested with:
 ## Requirements
 
 - Go 1.21 or later
-- SQLite3 (via mattn/go-sqlite3)
+- SQLite3 or PostgreSQL database (optional - PostgreSQL for production use)
 
 ## Dependencies
 
+Core Dependencies:
 - `github.com/spf13/cobra` - CLI framework
-- `github.com/mattn/go-sqlite3` - SQLite driver
+- `gorm.io/gorm` - ORM library for database operations
+- `gorm.io/driver/sqlite` - SQLite driver for GORM
+- `gorm.io/driver/postgres` - PostgreSQL driver for GORM
+- `gopkg.in/yaml.v3` - YAML configuration file support
+
+The HTML reports use Chart.js (embedded inline) for visualizations.
 
 ## License
 

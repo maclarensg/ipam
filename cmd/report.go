@@ -3,7 +3,9 @@ package cmd
 import (
 	"fmt"
 	"ipam/internal/ipam"
+	"ipam/internal/report"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -13,6 +15,7 @@ var (
 	detailed         bool
 	availablePrefix  string
 	poolName         string
+	outputHTML       string
 )
 
 var reportCmd = &cobra.Command{
@@ -229,10 +232,171 @@ func generatePoolReport(vpcName, poolName string) error {
 	return nil
 }
 
+// reportAllCmd generates reports for all VPCs
+var reportAllCmd = &cobra.Command{
+	Use:   "all",
+	Short: "Generate report for all VPCs",
+	Long:  `Generate a comprehensive report showing all VPCs, pools, and subnets. Use -o flag to output HTML report.`,
+	RunE:  runReportAll,
+}
+
+func runReportAll(cmd *cobra.Command, args []string) error {
+	// Get all VPCs
+	vpcs, err := database.ListVPCs()
+	if err != nil {
+		return fmt.Errorf("failed to list VPCs: %w", err)
+	}
+
+	// Prepare report data
+	var allVPCsData report.AllVPCsReportData
+	allVPCsData.Summary.GeneratedAt = getCurrentTime()
+
+	for _, vpc := range vpcs {
+		// Get VPC stats
+		vpcStats, err := database.GetVPCWithStats(vpc.Name)
+		if err != nil {
+			continue
+		}
+
+		// Get pools for this VPC
+		pools, err := database.ListPoolsByVPC(vpc.Name)
+		if err != nil {
+			continue
+		}
+
+		vpcData := report.VPCReportData{
+			VPC:   *vpcStats,
+			Pools: make([]report.PoolReportData, 0),
+		}
+
+		for _, pool := range pools {
+			poolStats, err := database.GetPoolWithStats(vpc.Name, pool.Name)
+			if err != nil {
+				continue
+			}
+
+			subnets, err := database.ListSubnetsByPool(vpc.Name, pool.Name)
+			if err != nil {
+				continue
+			}
+
+			poolData := report.PoolReportData{
+				Pool:    *poolStats,
+				Subnets: subnets,
+			}
+			vpcData.Pools = append(vpcData.Pools, poolData)
+
+			// Update summary
+			allVPCsData.Summary.TotalSubnets += len(subnets)
+		}
+
+		allVPCsData.VPCs = append(allVPCsData.VPCs, vpcData)
+
+		// Update summary
+		allVPCsData.Summary.TotalPools += vpcStats.PoolCount
+		allVPCsData.Summary.TotalIPs += vpcStats.TotalIPs
+		allVPCsData.Summary.UsedIPs += vpcStats.UsedIPs
+	}
+
+	allVPCsData.Summary.TotalVPCs = len(vpcs)
+	allVPCsData.Summary.AvailableIPs = allVPCsData.Summary.TotalIPs - allVPCsData.Summary.UsedIPs
+	if allVPCsData.Summary.TotalIPs > 0 {
+		allVPCsData.Summary.OverallUtil = (float64(allVPCsData.Summary.UsedIPs) / float64(allVPCsData.Summary.TotalIPs)) * 100
+	}
+
+	// Generate HTML report if output flag is specified
+	if outputHTML != "" {
+		if err := report.GenerateHTMLReport(allVPCsData, outputHTML); err != nil {
+			return fmt.Errorf("failed to generate HTML report: %w", err)
+		}
+		fmt.Printf("✓ HTML report generated: %s\n", outputHTML)
+		return nil
+	}
+
+	// Otherwise, print text report to console
+	printTextReportAll(allVPCsData)
+	return nil
+}
+
+func printTextReportAll(data report.AllVPCsReportData) {
+	fmt.Println("╔════════════════════════════════════════════════════════════════╗")
+	fmt.Println("║                    IPAM - All VPCs Report                      ║")
+	fmt.Println("╚════════════════════════════════════════════════════════════════╝")
+	fmt.Println()
+
+	// Summary
+	fmt.Println("SUMMARY")
+	fmt.Println(strings.Repeat("=", 70))
+	fmt.Printf("Total VPCs:        %d\n", data.Summary.TotalVPCs)
+	fmt.Printf("Total Pools:       %d\n", data.Summary.TotalPools)
+	fmt.Printf("Total Subnets:     %d\n", data.Summary.TotalSubnets)
+	fmt.Printf("Total IPs:         %s\n", formatNumber(data.Summary.TotalIPs))
+	fmt.Printf("Used IPs:          %s (%.2f%%)\n", formatNumber(data.Summary.UsedIPs), data.Summary.OverallUtil)
+	fmt.Printf("Available IPs:     %s\n", formatNumber(data.Summary.AvailableIPs))
+	fmt.Printf("Generated:         %s\n", data.Summary.GeneratedAt.Format("2006-01-02 15:04:05"))
+	fmt.Println()
+
+	// VPCs
+	if len(data.VPCs) == 0 {
+		fmt.Println("No VPCs found. Create a VPC to get started!")
+		return
+	}
+
+	for _, vpcData := range data.VPCs {
+		fmt.Printf("\n📍 VPC: %s\n", vpcData.VPC.Name)
+		fmt.Println(strings.Repeat("━", 70))
+		fmt.Printf("Pools: %d | Total IPs: %s | Used: %s (%.2f%%) | Available: %s\n",
+			vpcData.VPC.PoolCount,
+			formatNumber(vpcData.VPC.TotalIPs),
+			formatNumber(vpcData.VPC.UsedIPs),
+			vpcData.VPC.Utilization,
+			formatNumber(vpcData.VPC.AvailableIPs))
+		fmt.Println()
+
+		if len(vpcData.Pools) == 0 {
+			fmt.Println("  No pools configured")
+			continue
+		}
+
+		for _, poolData := range vpcData.Pools {
+			fmt.Printf("  📦 Pool: %s (%s)\n", poolData.Pool.Name, poolData.Pool.CIDR)
+			fmt.Printf("     Total: %s | Used: %s (%.2f%%) | Available: %s\n",
+				formatNumber(poolData.Pool.TotalIPs),
+				formatNumber(poolData.Pool.UsedIPs),
+				poolData.Pool.Utilization,
+				formatNumber(poolData.Pool.AvailableIPs))
+
+			if len(poolData.Subnets) > 0 {
+				fmt.Println("     Subnets:")
+				for _, subnet := range poolData.Subnets {
+					fmt.Printf("       • %s (%s) - %s\n",
+						subnet.Name,
+						subnet.CIDR,
+						formatNumber(subnet.Size)+" IPs")
+				}
+			} else {
+				fmt.Println("     No subnets allocated")
+			}
+			fmt.Println()
+		}
+	}
+
+	fmt.Println()
+	fmt.Println("Tip: Use 'ipam report all -o report.html' to generate a beautiful HTML report!")
+}
+
+func getCurrentTime() time.Time {
+	return time.Now()
+}
+
 func init() {
 	rootCmd.AddCommand(reportCmd)
+	reportCmd.AddCommand(reportAllCmd)
+
 	reportCmd.Flags().StringVar(&reportVPCName, "vpc", "", "VPC name (required)")
 	reportCmd.Flags().StringVar(&poolName, "pool", "", "Pool name (optional - for pool-specific reports)")
 	reportCmd.Flags().BoolVar(&detailed, "detailed", false, "Show detailed report with all gaps")
 	reportCmd.Flags().StringVar(&availablePrefix, "available", "", "Check if a specific prefix can be allocated")
+
+	reportAllCmd.Flags().StringVarP(&outputHTML, "output", "o", "", "Output HTML report to file")
 }

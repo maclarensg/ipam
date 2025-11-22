@@ -36,3 +36,6 @@ Thumbs.db
 .devbox/
 devbox.json
 devbox.lock
+
+# Report files
+ipam-report.html

@@ -64,19 +64,22 @@ jobs:
       - name: Create release package
         if: matrix.goos == 'linux'
         run: |
-          # Create tarball
-          tar czf ipam-${{ matrix.platform }}.tar.gz ipam-${{ matrix.platform }}
+          # Extract version from tag (remove 'v' prefix if present)
+          VERSION=${{ github.ref_name }}
+
+          # Create tarball with version in filename
+          tar czf ipam-${{ matrix.platform }}-${VERSION}.tar.gz ipam-${{ matrix.platform }}
 
           # Generate checksums
-          sha256sum ipam-${{ matrix.platform }}.tar.gz > ipam-${{ matrix.platform }}.tar.gz.sha256
+          sha256sum ipam-${{ matrix.platform }}-${VERSION}.tar.gz > ipam-${{ matrix.platform }}-${VERSION}.tar.gz.sha256
 
       - name: Upload Release Assets
         if: matrix.goos == 'linux'
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            ipam-${{ matrix.platform }}.tar.gz
-            ipam-${{ matrix.platform }}.tar.gz.sha256
+            ipam-${{ matrix.platform }}-${{ github.ref_name }}.tar.gz
+            ipam-${{ matrix.platform }}-${{ github.ref_name }}.tar.gz.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
