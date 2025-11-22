@@ -146,10 +146,18 @@ var poolShowCmd = &cobra.Command{
 	},
 }
 
+var (
+	poolDeleteForce bool
+	poolDeleteYes   bool
+)
+
 var poolDeleteCmd = &cobra.Command{
 	Use:   "delete --vpc <vpc-name> --name <pool-name>",
 	Short: "Delete a pool",
-	Long:  `Delete an IP pool (only if no subnets exist)`,
+	Long: `Delete an IP pool
+
+By default, pool can only be deleted if no subnets exist.
+Use --force to delete pool along with all its subnets (requires --yes flag).`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		vpcName, _ := cmd.Flags().GetString("vpc")
 		poolName, _ := cmd.Flags().GetString("name")
@@ -161,6 +169,10 @@ var poolDeleteCmd = &cobra.Command{
 			return fmt.Errorf("--name flag is required")
 		}
 
+		if poolDeleteForce {
+			return forceDeletePool(vpcName, poolName, poolDeleteYes)
+		}
+
 		if err := database.DeletePool(vpcName, poolName); err != nil {
 			return err
 		}
@@ -168,6 +180,52 @@ var poolDeleteCmd = &cobra.Command{
 		fmt.Printf("✓ Pool '%s' deleted from VPC '%s'\n", poolName, vpcName)
 		return nil
 	},
+}
+
+func forceDeletePool(vpcName, poolName string, confirmed bool) error {
+	// Get pool stats to show what will be deleted
+	stats, err := database.GetPoolWithStats(vpcName, poolName)
+	if err != nil {
+		return err
+	}
+
+	// Count subnets
+	subnets, err := database.ListSubnetsByPool(vpcName, poolName)
+	if err != nil {
+		return err
+	}
+
+	totalSubnets := len(subnets)
+
+	// Show warning
+	fmt.Printf("⚠️  WARNING: Force delete pool '%s' in VPC '%s'\n", poolName, vpcName)
+	fmt.Printf("   This will permanently delete:\n")
+	fmt.Printf("   • %d subnet(s)\n", totalSubnets)
+	fmt.Printf("   • %s used IPs\n", formatNumber(stats.UsedIPs))
+	fmt.Println()
+
+	// Require --yes flag for confirmation
+	if !confirmed {
+		return fmt.Errorf("--force requires --yes flag to confirm cascade delete. This action cannot be undone!")
+	}
+
+	// Delete all subnets
+	for _, subnet := range subnets {
+		if err := database.DeleteSubnet(vpcName, subnet.Name); err != nil {
+			return fmt.Errorf("failed to delete subnet '%s': %w", subnet.Name, err)
+		}
+	}
+
+	// Delete the pool
+	if err := database.DeletePool(vpcName, poolName); err != nil {
+		return fmt.Errorf("failed to delete pool: %w", err)
+	}
+
+	fmt.Printf("✓ Pool '%s' and all its subnets deleted from VPC '%s'\n", poolName, vpcName)
+	fmt.Printf("  • Deleted %d subnet(s)\n", totalSubnets)
+	fmt.Printf("  • Freed %s IPs\n", formatNumber(stats.UsedIPs))
+
+	return nil
 }
 
 func init() {
@@ -192,4 +250,6 @@ func init() {
 	// Flags for delete command
 	poolDeleteCmd.Flags().String("vpc", "", "VPC name (required)")
 	poolDeleteCmd.Flags().String("name", "", "Pool name (required)")
+	poolDeleteCmd.Flags().BoolVar(&poolDeleteForce, "force", false, "Force delete pool with all subnets")
+	poolDeleteCmd.Flags().BoolVar(&poolDeleteYes, "yes", false, "Confirm force delete (required with --force)")
 }

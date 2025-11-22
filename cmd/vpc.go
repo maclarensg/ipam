@@ -121,13 +121,25 @@ var vpcShowCmd = &cobra.Command{
 	},
 }
 
+var (
+	vpcDeleteForce bool
+	vpcDeleteYes   bool
+)
+
 var vpcDeleteCmd = &cobra.Command{
 	Use:   "delete <name>",
 	Short: "Delete a VPC",
-	Long:  `Delete a VPC (only if no pools exist)`,
-	Args:  cobra.ExactArgs(1),
+	Long: `Delete a VPC
+
+By default, VPC can only be deleted if no pools exist.
+Use --force to delete VPC along with all its pools and subnets (requires --yes flag).`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
+
+		if vpcDeleteForce {
+			return forceDeleteVPC(name, vpcDeleteYes)
+		}
 
 		if err := database.DeleteVPC(name); err != nil {
 			return err
@@ -138,12 +150,77 @@ var vpcDeleteCmd = &cobra.Command{
 	},
 }
 
+func forceDeleteVPC(vpcName string, confirmed bool) error {
+	// Get VPC stats to show what will be deleted
+	stats, err := database.GetVPCWithStats(vpcName)
+	if err != nil {
+		return err
+	}
+
+	// Count pools and subnets
+	pools, err := database.ListPoolsByVPC(vpcName)
+	if err != nil {
+		return err
+	}
+
+	subnets, err := database.ListSubnetsByVPC(vpcName)
+	if err != nil {
+		return err
+	}
+
+	totalPools := len(pools)
+	totalSubnets := len(subnets)
+
+	// Show warning
+	fmt.Printf("⚠️  WARNING: Force delete VPC '%s'\n", vpcName)
+	fmt.Printf("   This will permanently delete:\n")
+	fmt.Printf("   • %d pool(s)\n", totalPools)
+	fmt.Printf("   • %d subnet(s)\n", totalSubnets)
+	fmt.Printf("   • %s total IPs\n", formatNumber(stats.TotalIPs))
+	fmt.Println()
+
+	// Require --yes flag for confirmation
+	if !confirmed {
+		return fmt.Errorf("--force requires --yes flag to confirm cascade delete. This action cannot be undone!")
+	}
+
+	// Delete all subnets first
+	for _, subnet := range subnets {
+		if err := database.DeleteSubnet(vpcName, subnet.Name); err != nil {
+			return fmt.Errorf("failed to delete subnet '%s': %w", subnet.Name, err)
+		}
+	}
+
+	// Delete all pools
+	for _, pool := range pools {
+		if err := database.DeletePool(vpcName, pool.Name); err != nil {
+			return fmt.Errorf("failed to delete pool '%s': %w", pool.Name, err)
+		}
+	}
+
+	// Delete the VPC
+	if err := database.DeleteVPC(vpcName); err != nil {
+		return fmt.Errorf("failed to delete VPC: %w", err)
+	}
+
+	fmt.Printf("✓ VPC '%s' and all its resources deleted\n", vpcName)
+	fmt.Printf("  • Deleted %d subnet(s)\n", totalSubnets)
+	fmt.Printf("  • Deleted %d pool(s)\n", totalPools)
+	fmt.Printf("  • Freed %s IPs\n", formatNumber(stats.TotalIPs))
+
+	return nil
+}
+
 func init() {
 	rootCmd.AddCommand(vpcCmd)
 	vpcCmd.AddCommand(vpcCreateCmd)
 	vpcCmd.AddCommand(vpcListCmd)
 	vpcCmd.AddCommand(vpcShowCmd)
 	vpcCmd.AddCommand(vpcDeleteCmd)
+
+	// VPC delete flags
+	vpcDeleteCmd.Flags().BoolVar(&vpcDeleteForce, "force", false, "Force delete VPC with all pools and subnets")
+	vpcDeleteCmd.Flags().BoolVar(&vpcDeleteYes, "yes", false, "Confirm force delete (required with --force)")
 }
 
 // formatNumber formats a number with thousand separators

@@ -6,9 +6,10 @@ import (
 
 // VPC represents a Virtual Private Cloud that contains IP pools
 type VPC struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        int64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Name      string    `json:"name" gorm:"uniqueIndex;not null"`
+	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
+	Pools     []Pool    `json:"-" gorm:"foreignKey:VPCID;constraint:OnDelete:CASCADE"`
 }
 
 // VPCWithStats extends VPC with aggregated utilization statistics from all pools

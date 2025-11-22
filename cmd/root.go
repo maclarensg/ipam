@@ -2,16 +2,16 @@ package cmd
 
 import (
 	"fmt"
+	"ipam/internal/config"
 	"ipam/internal/db"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 )
 
 var (
-	dbPath   string
-	database *db.Database
+	configPath string
+	database   db.Database
 )
 
 // rootCmd represents the base command
@@ -19,11 +19,26 @@ var rootCmd = &cobra.Command{
 	Use:   "ipam",
 	Short: "IPAM - Internet Protocol Address Management",
 	Long: `IPAM is a CLI tool for managing IPv4 address allocation across multiple VPCs
-using a best-fit allocation algorithm with proper CIDR alignment.`,
+using a best-fit allocation algorithm with proper CIDR alignment.
+
+Configuration:
+  - Config file: ~/.ipam/config.yaml (or use --config flag)
+  - Environment variables: IPAM_DB_TYPE, IPAM_DB_URL (override config file)
+  - Use 'ipam setup' to configure database settings`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		// Skip database initialization for setup command
+		if cmd.Name() == "setup" {
+			return nil
+		}
+
+		// Load configuration
+		cfg, err := config.LoadFromEnvOrConfig(configPath)
+		if err != nil {
+			return fmt.Errorf("failed to load configuration: %w\nRun 'ipam setup' to configure the database", err)
+		}
+
 		// Initialize database connection
-		var err error
-		database, err = db.New(dbPath)
+		database, err = db.NewGorm(cfg)
 		if err != nil {
 			return fmt.Errorf("failed to initialize database: %w", err)
 		}
@@ -47,12 +62,6 @@ func Execute() {
 }
 
 func init() {
-	// Default database path
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		homeDir = "."
-	}
-	defaultDBPath := filepath.Join(homeDir, ".ipam", "ipam.db")
-
-	rootCmd.PersistentFlags().StringVar(&dbPath, "db", defaultDBPath, "Path to SQLite database file")
+	defaultConfigPath := config.DefaultConfigPath()
+	rootCmd.PersistentFlags().StringVar(&configPath, "config", defaultConfigPath, "Path to configuration file")
 }
